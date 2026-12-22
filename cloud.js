@@ -7,6 +7,11 @@ window.Env = (() => {
   const stamp = new Map();
   const cols = {}, subs = {}; Object.keys(NAMES).forEach(k => { cols[k] = new Map(); subs[k] = []; });
   const SV = () => firebase.firestore.FieldValue.serverTimestamp();
+  // سجل صغير بيتحفظ على الجهاز عشان نعرف سبب أي رجوع لشاشة الدخول
+  const dbg = m => { try { const a = JSON.parse(localStorage.getItem('amana_dbg') || '[]'); a.push(new Date().toTimeString().slice(0, 8) + ' ' + m); localStorage.setItem('amana_dbg', JSON.stringify(a.slice(-30))); } catch { } };
+  const dbgShow = () => { try { const a = JSON.parse(localStorage.getItem('amana_dbg') || '[]'); return a.length ? `<details style="margin-top:18px;opacity:.85;font-size:12px"><summary>تفاصيل فنية</summary><pre dir="ltr" style="white-space:pre-wrap;text-align:left;max-width:520px">${esc(a.join('\n'))}</pre></details>` : ''; } catch { return ''; } };
+  addEventListener('error', e => dbg('ERR ' + (e.message || '') + ' @' + (e.filename || '').split('/').pop() + ':' + e.lineno));
+  addEventListener('unhandledrejection', e => dbg('REJ ' + (e.reason?.code || e.reason?.message || e.reason)));
 
   // نسخة على الجهاز عشان مانقراش كل البيانات من السيرفر كل مرة
   const idb = new Promise(ok => { try { const r = indexedDB.open('amana', 1); r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onsuccess = () => ok(r.result); r.onerror = () => ok(null); } catch { ok(null); } });
@@ -30,7 +35,7 @@ window.Env = (() => {
       if (!delta && first && !s.metadata.fromCache) { const have = new Set(s.docs.map(d => d.id)); for (const k in cols) for (const id of cols[k].keys()) if (!have.has(k + '_' + id)) { cols[k].delete(id); hit.add(k); } first = false; }
       s.docChanges().forEach(c => { if (c.type === 'removed') { if (U.role === 'center') { const i = c.doc.id.indexOf('_'), t = c.doc.id.slice(0, i); if (cols[t]?.delete(c.doc.id.slice(i + 1))) hit.add(t); } return; } const t = apply(c.doc); if (t) hit.add(t); });
       const was = live; if (!s.metadata.fromCache) live = true; (live && !was ? Object.keys(cols) : hit).forEach(fire); persist();
-    }, e => { if (delta && e.code === 'failed-precondition') return listen(false); errs.forEach(f => f({ code: e.code === 'permission-denied' ? 'revoked' : e.code })); });
+    }, e => { dbg('listen ERR ' + e.code); if (delta && e.code === 'failed-precondition') return listen(false); errs.forEach(f => f({ code: e.code === 'permission-denied' ? 'revoked' : e.code })); });
   }
   const errs = [];
   const digits = v => String(v ?? '').replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/[۰-۹]/g, d => '۰۱۲۳۴۵۶۷۸۹'.indexOf(d));
@@ -86,9 +91,9 @@ window.Env = (() => {
   const WRONG = 'الرقم أو كلمة السر غلط.', AUTH = { 'auth/invalid-credential': WRONG, 'auth/invalid-login-credentials': WRONG, 'auth/wrong-password': WRONG, 'auth/user-not-found': WRONG, 'auth/invalid-email': 'الإيميل مش مكتوب صح.', 'auth/too-many-requests': 'محاولات كتير. استنى شوية وجرّب تاني.', 'auth/network-request-failed': 'مفيش نت. اتأكد من الاتصال.', 'auth/popup-closed-by-user': '', 'auth/cancelled-popup-request': '', 'auth/unauthorized-domain': 'اللينك ده لسه مش متضاف في إعدادات Firebase (Authorized domains).', 'auth/operation-not-allowed': 'الدخول بكلمة سر لسه مش متشغّل في Firebase (Email/Password).', 'auth/weak-password': 'كلمة السر ضعيفة.' };
   const shell = h => { el.innerHTML = `<div><img src="logo.png" alt="حزب المؤتمر"><h1>أمانة الدقهلية</h1>${h}</div>`; el.hidden = false; if (!el.isConnected) document.body.append(el); };
   function loginForm() {
-    shell(`<form id="lf" style="display:grid;gap:12px"><label><span>رقم الموبايل</span><input id="le" type="text" inputmode="tel" autocomplete="username" dir="ltr" style="text-align:right" placeholder="01xxxxxxxxx"></label><label><span>كلمة السر</span><input id="lp" type="password" autocomplete="current-password" dir="ltr" style="text-align:right"></label><button class="b"><b>ادخل</b></button></form><p id="lm" role="alert" class="acc" style="min-height:1.6em"></p><button class="b o" id="lg">ادخل بحساب جوجل</button><button class="b o" id="lr" style="border:0">نسيت كلمة السر</button>`);
+    shell(`<form id="lf" style="display:grid;gap:12px"><label><span>رقم الموبايل</span><input id="le" type="text" inputmode="tel" autocomplete="username" dir="ltr" style="text-align:right" placeholder="01xxxxxxxxx"></label><label><span>كلمة السر</span><input id="lp" type="password" autocomplete="current-password" dir="ltr" style="text-align:right"></label><button class="b"><b>ادخل</b></button></form><p id="lm" role="alert" class="acc" style="min-height:1.6em"></p><button class="b o" id="lg">ادخل بحساب جوجل</button><button class="b o" id="lr" style="border:0">نسيت كلمة السر</button>${dbgShow()}`);
     const q = x => el.querySelector(x), say = t => q('#lm').textContent = t, fail = e => say(AUTH[e.code] ?? 'ماقدرناش ندخّلك. جرّب تاني.');
-    q('#lg').onclick = async () => { say(''); const p = new firebase.auth.GoogleAuthProvider(); p.setCustomParameters({ prompt: 'select_account' }); try { await auth.signInWithPopup(p); } catch (e) { if (e.code === 'auth/popup-blocked' || e.code === 'auth/operation-not-supported-in-this-environment') auth.signInWithRedirect(p); else fail(e); } };
+    q('#lg').onclick = async () => { say(''); const p = new firebase.auth.GoogleAuthProvider(); p.setCustomParameters({ prompt: 'select_account' }); try { dbg('popup start'); await auth.signInWithPopup(p); dbg('popup ok'); } catch (e) { dbg('popup ERR ' + e.code); if (e.code === 'auth/popup-blocked' || e.code === 'auth/operation-not-supported-in-this-environment') auth.signInWithRedirect(p); else fail(e); } };
     q('#lf').onsubmit = async e => {
       e.preventDefault(); say(''); const t = q('#le').value.trim(), p = phoneOf(t), pw = digits(q('#lp').value); if (!p && !t.includes('@')) return say('اكتب رقم الموبايل 11 رقم.'); if (!pw) return say('اكتب كلمة السر.');
       const b = q('#lf button'); b.disabled = true; try { await auth.signInWithEmailAndPassword(p ? mailOf(p, await verOf(p)) : t, pw); } catch (x) { fail(x); b.disabled = false; }
@@ -103,9 +108,9 @@ window.Env = (() => {
       try { await auth.currentUser.updatePassword(a); await fs.collection('users').doc(em).update({ must: false }); } catch (x) { if (x.code === 'auth/requires-recent-login') return auth.signOut(); k.disabled = false; say(AUTH[x.code] || 'ما اتحفظتش. جرّب تاني.'); }
     };
   }
-  const wipe = async () => { leaving = true; un?.(); clearTimeout(saveT); await kv('clear'); for (const k in cols) cols[k].clear(); try { await fs.terminate(); await fs.clearPersistence(); } catch { } };
+  const wipe = async () => { dbg('wipe'); leaving = true; un?.(); clearTimeout(saveT); await kv('clear'); for (const k in cols) cols[k].clear(); try { await fs.terminate(); await fs.clearPersistence(); } catch { } };
 
-  const isBoss = async em => { try { await fs.collection('log').limit(1).get({ source: 'server' }); kv('put', 'boss', em); return true; } catch (e) { return e.code !== 'permission-denied' && (await kv('get', 'boss')) === em; } };
+  const isBoss = async em => { try { await fs.collection('log').limit(1).get({ source: 'server' }); kv('put', 'boss', em); return true; } catch (e) { dbg('isBoss ERR ' + e.code); return e.code !== 'permission-denied' && (await kv('get', 'boss')) === em; } };
 
   const Env = {
     mode: 'cloud', user: { role: 'view', c: '', name: '' }, db, quiet: false,
@@ -116,17 +121,17 @@ window.Env = (() => {
       return new Promise(ok => {
         let done = false, stop = null;
         auth.onAuthStateChanged(u => {
-          if (leaving) return; stop?.(); stop = null; if (!u) { if (done) return location.reload(); return loginForm(); }
+          dbg('auth ' + (u ? u.email + ' verified=' + u.emailVerified : 'NULL') + ' done=' + done + ' leaving=' + leaving); if (leaving) return; stop?.(); stop = null; if (!u) { if (done) return location.reload(); return loginForm(); }
           const em = u.email.toLowerCase(); shell('<p>بيفتح حسابك…</p>');
           stop = fs.collection('users').doc(em).onSnapshot(async s => {
-            if (s.metadata.hasPendingWrites) return; const d = s.exists ? s.data() : null, boss = !d?.on && u.emailVerified && await isBoss(em); if (s.metadata.fromCache && !d && !boss) return;
+            if (s.metadata.hasPendingWrites) return; const d = s.exists ? s.data() : null, boss = !d?.on && u.emailVerified && await isBoss(em); dbg('userdoc exists=' + s.exists + ' on=' + d?.on + ' boss=' + boss + ' cache=' + s.metadata.fromCache + ' done=' + done); if (s.metadata.fromCache && !d && !boss) return;
             if (!boss && d?.on && d.must && !done) return ownPw(em, d); const n = boss ? { role: 'admin', c: '', name: d?.name || u.displayName || '' } : d?.on ? { role: d.role, c: d.c || '', name: d.name || '' } : null;
-            if (leaving) return; if (!n) { stop?.(); await wipe(); if (done) return location.reload(); shell(`<p>حسابك لسه مش متضاف في البرنامج. ابعت الإيميل ده لمسئول الأمانة يضيفه:</p><p dir="ltr"><b>${esc(em)}</b></p><button class="b" id="lo">ادخل بحساب تاني</button>`); el.querySelector('#lo').onclick = () => auth.signOut().then(() => location.reload()); return; }
+            if (leaving) return; if (!n) { stop?.(); await wipe(); if (done) return location.reload(); shell(`<p>حسابك لسه مش متضاف في البرنامج. ابعت الإيميل ده لمسئول الأمانة يضيفه:</p><p dir="ltr"><b>${esc(em)}</b></p><button class="b" id="lo">ادخل بحساب تاني</button>${dbgShow()}`); el.querySelector('#lo').onclick = () => auth.signOut().then(() => location.reload()); return; }
             if (done) { if (n.role !== U.role || n.c !== U.c) { await wipe(); location.reload(); } return; }
             done = true; U = Env.user = { ...n, email: d?.phone || em, pw: (u.providerData || []).some(x => x?.providerId === 'password') }; U.id = em;
             const k = await kv('get', 'd'); if (k?.who === em + '|' + U.role + '|' + U.c) { last = k.last || 0; k.d.forEach(([t, l]) => cols[t] && (cols[t] = new Map(l))); } else await kv('clear');
             el.remove(); listen(last > 0); const day = new Date().toLocaleDateString('en-CA'); if (d && d.seen !== day) fs.collection('users').doc(em).update({ seen: day }).catch(() => { }); ok();
-          }, e => { if (done) return; shell(`<p>${e.code === 'permission-denied' ? 'قواعد الأمان لسه مش منشورة على السيرفر، أو حسابك اتقفل.' : 'مقدرناش نوصل للسيرفر. اتأكد من النت.'}</p><button class="b" id="lo">جرّب تاني</button>`); el.querySelector('#lo').onclick = () => location.reload(); });
+          }, e => { dbg('userdoc ERR ' + e.code); if (done) return; shell(`<p>${e.code === 'permission-denied' ? 'قواعد الأمان لسه مش منشورة على السيرفر، أو حسابك اتقفل.' : 'مقدرناش نوصل للسيرفر. اتأكد من النت.'}</p><button class="b" id="lo">جرّب تاني</button>`); el.querySelector('#lo').onclick = () => location.reload(); });
         });
       });
     },
