@@ -93,10 +93,12 @@ window.Env = (() => {
   function loginForm() {
     shell(`<form id="lf" style="display:grid;gap:12px"><label><span>رقم الموبايل</span><input id="le" type="text" inputmode="tel" autocomplete="username" dir="ltr" style="text-align:right" placeholder="01xxxxxxxxx"></label><label><span>كلمة السر</span><input id="lp" type="password" autocomplete="current-password" dir="ltr" style="text-align:right"></label><button class="b"><b>ادخل</b></button></form><p id="lm" role="alert" class="acc" style="min-height:1.6em"></p><button class="b o" id="lg">ادخل بحساب جوجل</button><button class="b o" id="lr" style="border:0">نسيت كلمة السر</button>${dbgShow()}`);
     const q = x => el.querySelector(x), say = t => q('#lm').textContent = t, fail = e => say(AUTH[e.code] ?? 'ماقدرناش ندخّلك. جرّب تاني.');
-    q('#lg').onclick = async () => { say(''); const p = new firebase.auth.GoogleAuthProvider(); p.setCustomParameters({ prompt: 'select_account' }); try { dbg('popup start'); await auth.signInWithPopup(p); dbg('popup ok'); } catch (e) { dbg('popup ERR ' + e.code); if (e.code === 'auth/popup-blocked' || e.code === 'auth/operation-not-supported-in-this-environment') auth.signInWithRedirect(p); else fail(e); } };
+    q('#lg').onclick = async () => { say(''); const p = new firebase.auth.GoogleAuthProvider(); p.setCustomParameters({ prompt: 'select_account' }); try { dbg('popup start'); await auth.signInWithPopup(p); dbg('popup ok'); } catch (e) { dbg('popup ERR ' + e.code); if (e.code === 'auth/popup-blocked' || e.code === 'auth/operation-not-supported-in-this-environment') say('المتصفح مانع نافذة جوجل. ادخل بإيميلك بدلها: اكتب الإيميل في خانة الموبايل، واختار كلمة سر 8 حروف أو أرقام على الأقل، ودوس ادخل.'); else fail(e); } };
     q('#lf').onsubmit = async e => {
       e.preventDefault(); say(''); const t = q('#le').value.trim(), p = phoneOf(t), pw = digits(q('#lp').value); if (!p && !t.includes('@')) return say('اكتب رقم الموبايل 11 رقم.'); if (!pw) return say('اكتب كلمة السر.');
-      const b = q('#lf button'); b.disabled = true; try { await auth.signInWithEmailAndPassword(p ? mailOf(p, await verOf(p)) : t, pw); } catch (x) { fail(x); b.disabled = false; }
+      const b = q('#lf button'); b.disabled = true; try { await auth.signInWithEmailAndPassword(p ? mailOf(p, await verOf(p)) : t, pw); } catch (x) {
+        if (!p && pw.length >= 8 && AUTH[x.code] === WRONG) try { const r = await auth.createUserWithEmailAndPassword(t, pw); await r.user.sendEmailVerification(); return; } catch (y) { if (y.code === 'auth/email-already-in-use') { try { await auth.sendPasswordResetEmail(t); } catch { } say('الإيميل ده متسجل من قبل. بعتنالك رسالة عليه فيها رابط تختار منه كلمة السر (بص في Spam كمان)، وبعدين ادخل هنا بالإيميل وكلمة السر الجديدة.'); b.disabled = false; return; } fail(y); b.disabled = false; return; }
+        fail(x); b.disabled = false; }
     };
     q('#lr').onclick = async () => { const m = q('#le').value.trim(); if (!m.includes('@')) return say('كلّم مسئول الأمانة يعملك كلمة سر جديدة في دقيقة.'); try { await auth.sendPasswordResetEmail(m); } catch (e) { if (e.code !== 'auth/user-not-found') return fail(e); } say('لو الإيميل متسجل، هتوصلك رسالة تغيّر منها كلمة السر.'); };
   }
@@ -107,6 +109,15 @@ window.Env = (() => {
       e.preventDefault(); const a = digits(q('#n1').value), b = digits(q('#n2').value); if (a.length < 8) return say('لازم 8 حروف أو أرقام على الأقل.'); if (a !== b) return say('الاتنين مش زي بعض.'); const k = q('#nf button'); k.disabled = true;
       try { await auth.currentUser.updatePassword(a); await fs.collection('users').doc(em).update({ must: false }); } catch (x) { if (x.code === 'auth/requires-recent-login') return auth.signOut(); k.disabled = false; say(AUTH[x.code] || 'ما اتحفظتش. جرّب تاني.'); }
     };
+  }
+  // حساب بإيميل وكلمة سر: لازم يأكد الإيميل الأول من الرسالة اللي وصلته
+  async function verify(u) {
+    try { await u.reload(); } catch { } if (u.emailVerified) { try { await u.getIdToken(true); } catch { } return location.reload(); }
+    shell(`<p>بعتنا رسالة على <b dir="ltr">${esc(u.email)}</b>. افتح الإيميل (وبص في Spam كمان)، ودوس على الرابط اللي فيها، وبعدين ارجع هنا ودوس «أكدت».</p><div style="display:grid;gap:10px"><button class="b" id="vk"><b>أكدت، ادخل</b></button><button class="b o" id="vs">ابعت الرسالة تاني</button><button class="b o" id="vo" style="border:0">خروج</button></div><p id="lm" role="alert" class="acc"></p>`);
+    const q = x => el.querySelector(x), say = t => q('#lm').textContent = t;
+    q('#vk').onclick = async () => { try { await u.reload(); } catch { } if (!u.emailVerified) return say('لسه الإيميل ما اتأكدش. دوس على الرابط اللي في الرسالة الأول.'); try { await u.getIdToken(true); } catch { } location.reload(); };
+    q('#vs').onclick = async () => { try { await u.sendEmailVerification(); say('اتبعتت تاني.'); } catch (e) { say(AUTH[e.code] || 'ما اتبعتتش. استنى دقيقة وجرّب تاني.'); } };
+    q('#vo').onclick = () => auth.signOut().then(() => location.reload());
   }
   const wipe = async () => { dbg('wipe'); leaving = true; un?.(); clearTimeout(saveT); await kv('clear'); for (const k in cols) cols[k].clear(); try { await fs.terminate(); await fs.clearPersistence(); } catch { } };
 
@@ -123,6 +134,7 @@ window.Env = (() => {
         auth.onAuthStateChanged(u => {
           dbg('auth ' + (u ? u.email + ' verified=' + u.emailVerified : 'NULL') + ' done=' + done + ' leaving=' + leaving); if (leaving) return; stop?.(); stop = null; if (!u) { if (done) return location.reload(); return loginForm(); }
           const em = u.email.toLowerCase(); shell('<p>بيفتح حسابك…</p>');
+          if (!u.emailVerified && !em.endsWith('@phone.example.com')) return verify(u);
           stop = fs.collection('users').doc(em).onSnapshot(async s => {
             if (s.metadata.hasPendingWrites) return; const d = s.exists ? s.data() : null, boss = !d?.on && u.emailVerified && await isBoss(em); dbg('userdoc exists=' + s.exists + ' on=' + d?.on + ' boss=' + boss + ' cache=' + s.metadata.fromCache + ' done=' + done); if (s.metadata.fromCache && !d && !boss) return;
             if (!boss && d?.on && d.must && !done) return ownPw(em, d); const n = boss ? { role: 'admin', c: '', name: d?.name || u.displayName || '' } : d?.on ? { role: d.role, c: d.c || '', name: d.name || '' } : null;
