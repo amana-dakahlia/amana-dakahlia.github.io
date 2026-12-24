@@ -1,0 +1,19 @@
+on:
+  push:
+  schedule:
+    - cron: 7,37 5-20 * * *
+permissions:
+  contents: write
+  pages: write
+  actions: write
+concurrency: a
+jobs:
+  a:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      FIREBASE_KEY: ${{ secrets.FIREBASE_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: unzip -oq "*.zip" -x config.js || true
+      - run: test ! -f bot/run.sh || bash bot/run.sh
