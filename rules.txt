@@ -1,0 +1,120 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{db}/documents {
+    function signed() { return request.auth != null; }
+    function uid() { return request.auth.uid; }
+    function owner() { return signed() && request.auth.token.email == 'OWNER_EMAIL' && request.auth.token.email_verified == true; }
+    function me() { return get(/databases/$(db)/documents/users/$(request.auth.uid)).data; }
+    function active() { return signed() && me().on == true; }
+    function gov() { return owner() || (active() && me().role == 'gov'); }
+    function giver() { return gov() || (active() && me().g == true); }
+    function lv(t) { return me().p.get(t, 0); }
+    function wide() { return me().role in ['admin', 'view']; }
+    function can(t, need) { return gov() || (active() && wide() && lv(t) >= need && (need < 2 || me().role == 'admin')); }
+    function part(t, need) { return active() && me().role in ['center', 'com'] && lv(t) >= need; }
+    function n() { return request.resource.data; }
+    function o() { return resource.data; }
+    function root(a) { return a.split('~')[0]; }
+    function stamped() { return n().by == uid() && n().ts == request.time; }
+    function gone(x) { return x.get('del', false) == true; }
+    function changed() { return n().diff(o()).affectedKeys(); }
+
+    match /x/{t}/i/{id} {
+      function known() { return t in ['members', 'posts', 'units', 'meetings', 'tasks', 'events', 'requests', 'money', 'files', 'cands', 'sites', 'news']; }
+      function inside(x) { return (me().role == 'center' && x.c == me().c) || (me().role == 'com' && t != 'members' && x.k == me().k); }
+      function self() { return me().get('mid', '') != ''; }
+      function notHead(x) { return t != 'posts' || (me().role == 'center' ? !(x.get('scope', '') == 'center' && x.get('post', '') == 'head') : x.get('scope', '') == 'com'); }
+      function belongs() {
+        return t in ['members', 'units', 'sites'] ? n().get('center', '') == n().c || (n().get('center', '') == '' && n().c == '-')
+          : t == 'news' ? n().to == (n().k != '' ? n().k : n().c)
+          : t == 'cands' ? false
+          : t == 'posts' && n().scope == 'unit' ? get(/databases/$(db)/documents/x/units/i/$(n().area)).data.c == n().c
+          : t == 'posts' && n().scope == 'center' ? n().area == n().c && n().k in ['', n().area + '~' + n().post]
+          : root(n().area) == n().c && n().k == (n().area == n().c ? '' : n().area);
+      }
+      function mineNew() {
+        return me().role == 'center' ? n().c == me().c
+          : t == 'members' ? n().ks == [me().k] && n().k == me().k && (me().c == '' || n().c == me().c)
+          : n().k == me().k && n().c == root(me().k);
+      }
+      function mineOld() { return me().role == 'center' ? o().c == me().c : t == 'members' ? me().k in o().get('ks', []) : o().k == me().k; }
+      function draft() { return t != 'members' || (n().status == 'pending' && n().get('no', '') == '' && n().get('okG', false) == false); }
+      function newOk() { return !gone(n()) && mineNew() && notHead(n()) && belongs() && draft(); }
+      function editOk() {
+        return mineOld() && n().c == o().c
+          && (gone(n()) ? (gone(o()) || (notHead(o()) && (t != 'members' || o().status == 'pending')))
+            : gone(o()) ? newOk()
+            : notHead(n()) && notHead(o()) && belongs() && (t == 'members' || me().role == 'center' || n().k == o().k)
+              && (t != 'members' || !changed().hasAny(me().role == 'com' ? ['status', 'no', 'okG', 'center', 'ks'] : ['status', 'no', 'okG', 'center'])));
+      }
+      allow read: if can(t, 1)
+        || (part(t, 1) && inside(o()))
+        || (t == 'members' && active() && me().role == 'com' && lv('members') >= 1 && me().k in o().ks)
+        || (t == 'cands' && active() && (lv('cands') >= 1 || me().role == 'agent') && o().c == 'gov')
+        || (t == 'news' && active() && o().to in ['all', me().get('c', '-'), me().get('k', '-')])
+        || (t == 'posts' && active() && self() && o().member == me().mid)
+        || (t == 'meetings' && active() && self() && me().mid in o().invited)
+        || (t == 'tasks' && active() && self() && o().owner == me().mid);
+      allow get: if active() && ((t == 'members' && self() && id == me().mid) || (t == 'sites' && me().role == 'agent' && id in me().sites));
+      allow create: if known() && stamped() && (can(t, 2) || (part(t, 2) && newOk()));
+      allow update: if known() && stamped() && (can(t, 2)
+        || (part(t, 2) && editOk())
+        || (t == 'tasks' && active() && self() && o().get('owner', '') == me().mid && !gone(o()) && changed().hasOnly(['status', 'by', 'ts']) && n().status in ['doing', 'done'])
+        || (t == 'sites' && active() && me().role == 'agent' && id in me().sites && !gone(o()) && changed().hasOnly(['turn', 'votes', 'void', 'issue', 'by', 'ts'])));
+      allow delete: if false;
+    }
+
+    match /pics/{id} {
+      function ok() { return stamped() && n().d is string && n().d.size() < 900000 && n().t in ['members', 'events', 'money', 'files']; }
+      function near(x) { return me().role == 'center' ? x.c == me().c : x.k == me().k; }
+      allow get: if can(o().t, 1)
+        || (part(o().t, 1) && near(o()))
+        || (active() && me().get('mid', '') != '' && id == me().mid)
+        || (active() && o().t == 'members' && me().role == 'com' && lv('members') >= 1 && me().k in get(/databases/$(db)/documents/x/members/i/$(id)).data.get('ks', []));
+      allow create: if ok() && (can(n().t, 2) || (part(n().t, 2) && near(n())));
+      allow update: if ok() && (can(n().t, 2) || (part(n().t, 2) && near(o()) && n().c == o().c && n().t == o().t));
+      allow delete: if can(o().t, 2) || (part(o().t, 2) && near(o()));
+    }
+
+    match /nids/{h} {
+      function mem2() { return can('members', 2) || part('members', 2); }
+      allow get: if mem2();
+      allow create: if mem2();
+      allow update: if can('members', 2) || (part('members', 2) && n().m == o().m);
+      allow delete: if can('members', 2) || (part('members', 2) && (me().role == 'com' || o().c == me().c));
+    }
+
+    match /users/{u} {
+      function plain(x) { return !(x.role in ['gov']) && x.get('g', false) == false; }
+      allow get: if signed() && (uid() == u || giver());
+      allow list: if giver();
+      allow create: if gov() || (giver() && u != uid() && plain(n()));
+      allow update: if owner()
+        || (gov() && u != uid())
+        || (giver() && u != uid() && plain(o()) && plain(n()))
+        || (signed() && uid() == u && o().on == true && changed().hasOnly(['seen', 'must', 'email']) && (n().get('email', '') == o().get('email', '') || n().email == request.auth.token.email));
+      allow delete: if owner();
+    }
+    match /joins/{u} {
+      function fine() { return n().keys().hasOnly(['name', 'phone', 'email', 'want', 'c', 'nid', 'job', 'note', 'ts']) && n().email == request.auth.token.email && n().ts == request.time
+        && n().name is string && n().name.size() < 130 && n().phone is string && n().phone.size() < 15 && n().c is string && n().c.size() < 40 && n().nid is string && n().nid.size() < 20 && n().job is string && n().job.size() < 90 && n().note is string && n().note.size() < 310 && n().want in ['new', 'role']; }
+      allow get: if signed() && (uid() == u || giver());
+      allow list: if giver();
+      allow create, update: if signed() && uid() == u && fine();
+      allow delete: if giver();
+    }
+    match /logins/{h} {
+      allow get: if true;
+      allow create: if signed() && (n().e == request.auth.token.email || giver());
+      allow update: if signed() && (o().e == request.auth.token.email || giver()) && (n().e == request.auth.token.email || giver());
+      allow delete: if signed() && (resource == null || o().e == request.auth.token.email || giver());
+    }
+
+    match /config/{x} { allow read: if owner() || active(); allow write: if gov() || (active() && me().role == 'admin' && lv('setup') >= 2); }
+    match /pub/{x} { allow get: if true; allow write: if gov() || (active() && me().role == 'admin' && lv('setup') >= 2); }
+    match /subs/{s} { allow create, update: if active() && n().uid == uid() || owner() && n().uid == uid(); allow get, delete: if signed() && o().uid == uid(); }
+    match /log/{l} { allow create: if (owner() || active()) && stamped(); allow read: if can('log', 1); }
+    match /own/{x} { allow read, write: if owner(); }
+    match /d/{x} { allow read: if owner(); }
+  }
+}
