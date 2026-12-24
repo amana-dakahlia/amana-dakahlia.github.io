@@ -24,10 +24,12 @@ window.Env = (() => {
     if (d.mv) { if (!wide() && (stamp.get(t + '/' + d.mv) || 0) < ms) cols[t].delete(d.mv); return; }
     stamp.set(t + '/' + id, ms); if (d.del) cols[t].delete(id); else cols[t].set(id, strip(d));
   }
+  // من غيرها Firebase مابيبلّغش إن السيرفر رد لو مفيش جديد، والبرنامج يفتكر إن البيانات ماوصلتش
+  const META = { includeMetadataChanges: true };
   function listen(t, delta) {
     let q = col(t); if (!wide()) q = t === 'cands' ? q.where('c', '==', 'gov') : U.role === 'center' ? q.where('c', '==', U.c) : t === 'members' ? q.where('ks', 'array-contains', U.k) : q.where('k', '==', U.k);
     if (delta) q = q.where('ts', '>', firebase.firestore.Timestamp.fromMillis(last[t] - 120000)); let first = true;
-    const off = q.onSnapshot(s => {
+    const off = q.onSnapshot(META, s => {
       let hit = false; if (!delta && first && !s.metadata.fromCache) { const have = new Set(s.docs.map(d => d.id)); for (const id of cols[t].keys()) if (!have.has(id)) { cols[t].delete(id); hit = true; } first = false; }
       s.docChanges().forEach(c => { if (c.type === 'removed') { if (!wide()) { cols[t].delete(c.doc.id); hit = true; } return; } apply(t, c.doc); hit = true; });
       const was = live[t]; if (!s.metadata.fromCache) live[t] = true; if (hit || (live[t] && !was)) fire(t); persist();
@@ -93,7 +95,7 @@ window.Env = (() => {
   }
   const db = {
     doc(p) {
-      const [t, ...r] = p.split('/'), id = r.join('/'); if (t === 'config') { const d = fs.collection('config').doc(id); return { set: v => { const b = fs.batch(); b.set(d, v); logTo(b, 'عدّل إعداد الهيكل'); return go(b.commit()); }, onSnapshot: (f, e) => d.onSnapshot(s => f({ id, exists: s.exists, data: () => s.data(), metadata: { fromCache: s.metadata.fromCache } }), e) }; }
+      const [t, ...r] = p.split('/'), id = r.join('/'); if (t === 'config') { const d = fs.collection('config').doc(id); return { set: v => { const b = fs.batch(); b.set(d, v); logTo(b, 'عدّل إعداد الهيكل'); return go(b.commit()); }, onSnapshot: (f, e) => d.onSnapshot(META, s => f({ id, exists: s.exists, data: () => s.data(), metadata: { fromCache: s.metadata.fromCache } }), e) }; }
       return { set: v => put(t, id, v), delete: () => put(t, id, null) };
     },
     collection: k => ({ onSnapshot(f, e) { subs[k].push(f); errs.push(e); f({ docs: docsOf(k), metadata: { fromCache: !live[k] } }); } })
@@ -137,7 +139,7 @@ window.Env = (() => {
     });
   }
   function waiting(u) {
-    shell(`<h2 style="font-size:22px">طلبك وصل</h2><p>الأمانة هتراجعه، والبرنامج هيفتحلك هنا لوحده أول ما يتوافق عليه. تقدر تقفل الصفحة وترجع في أي وقت.</p><p class="num" style="text-align:right">${esc(fake(u.email) ? '' : u.email)}</p>${!u.emailVerified && !fake(u.email) ? `<p>بعتنالك رسالة على إيميلك. دوس على الرابط اللي فيها عشان نتأكد إنه بتاعك (وبص في Spam).</p><button class="b" id="vk">أكدت الإيميل</button><button class="b o" id="vs">ابعت الرسالة تاني</button>` : ''}${MSG}<button class="b o" id="lb">خروج</button>`);
+    shell(`<h2 id="wt" style="font-size:22px">طلبك وصل</h2><p>الأمانة هتراجعه، والبرنامج هيفتحلك هنا لوحده أول ما يتوافق عليه. تقدر تقفل الصفحة وترجع في أي وقت.</p><p class="num" style="text-align:right">${esc(fake(u.email) ? '' : u.email)}</p>${!u.emailVerified && !fake(u.email) ? `<p>بعتنالك رسالة على إيميلك. دوس على الرابط اللي فيها عشان نتأكد إنه بتاعك (وبص في Spam).</p><button class="b" id="vk">أكدت الإيميل</button><button class="b o" id="vs">ابعت الرسالة تاني</button>` : ''}${MSG}<button class="b o" id="lb">خروج</button>`);
     wire({ lb: () => auth.signOut().then(() => location.reload()), vk: async () => { try { await auth.currentUser.reload(); if (!auth.currentUser.emailVerified) return say('لسه ما اتأكدش. دوس على الرابط اللي في الرسالة الأول.'); await auth.currentUser.getIdToken(true); location.reload(); } catch (e) { fail(e); } }, vs: () => auth.currentUser.sendEmailVerification().then(() => say('اتبعتت تاني.'), fail) });
   }
   // أول دخول بكلمة سر مؤقتة: يختار واحدة بتاعته، ويسجّل إيميل يرجّعها منه
@@ -181,10 +183,10 @@ window.Env = (() => {
         auth.onAuthStateChanged(async u => {
           if (leaving) return; stop?.(); stop = null; if (signing) await signing; if (!u) { if (done) return location.reload(); return loginForm(); }
           if (!q('#vk')) shell('<p>بيفتح حسابك…</p>'); const boss = u.emailVerified && await isOwner(u.uid);
-          stop = fs.collection('users').doc(u.uid).onSnapshot(async s => {
+          stop = fs.collection('users').doc(u.uid).onSnapshot(META, async s => {
             if (s.metadata.hasPendingWrites || leaving) return; const d = s.exists ? s.data() : null; if (s.metadata.fromCache && !d && !boss) return;
-            if (!boss && !d?.on) { if (done) { await wipe(); return location.reload(); } if (d) { shell(`<p>حسابك موقوف دلوقتي. كلّم الأمانة لو ده غلط.</p><button class="b" id="lb">خروج</button>`); return wire({ lb: () => auth.signOut().then(() => location.reload()) }); } let j; try { j = await fs.collection('joins').doc(u.uid).get(); } catch (x) { if (x.code === 'permission-denied') return oldRules(u); } return j?.exists ? waiting(u) : q('#jn') ? 0 : joinForm(u); }
-            if (!boss && d.must && !done) return ownPw(u, d);
+            if (!boss && !d?.on) { if (done) { await wipe(); return location.reload(); } if (d) { shell(`<p>حسابك موقوف دلوقتي. كلّم الأمانة لو ده غلط.</p><button class="b" id="lb">خروج</button>`); return wire({ lb: () => auth.signOut().then(() => location.reload()) }); } let j; try { j = await fs.collection('joins').doc(u.uid).get(); } catch (x) { if (x.code === 'permission-denied') return oldRules(u); } return j?.exists ? (q('#wt') ? 0 : waiting(u)) : q('#jn') ? 0 : joinForm(u); }
+            if (!boss && d.must && !done) return q('#n1') ? 0 : ownPw(u, d);
             const n = boss ? { role: 'gov', c: '', k: '', p: {}, g: true, name: d?.name || u.displayName || 'صاحب البرنامج', mid: d?.mid || '' } : { role: d.role, c: d.c || '', k: d.k || '', p: d.p || {}, g: !!d.g, name: d.name || '', mid: d.mid || '', sites: d.sites || [] };
             if (done) { if (['role', 'c', 'k', 'p', 'g', 'mid', 'sites'].some(k => JSON.stringify(n[k] || '') !== JSON.stringify(U[k] || ''))) { await wipe(); location.reload(); } return; }
             done = true; U = Env.user = { ...n, email: d?.phone || u.email, mail: u.email, boss, phone: d?.phone || '', pw: (u.providerData || []).some(x => x?.providerId === 'password') }; U.id = u.uid;

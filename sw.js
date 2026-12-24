@@ -1,5 +1,5 @@
 // تشغيل البرنامج من غير نت، وإشعارات الموبايل. الرقم بيتغيّر مع كل نسخة
-const V = 'amana-3.0', SDK = 'https://www.gstatic.com/firebasejs/10.12.2/';
+const V = 'amana-3.0.1', SDK = 'https://www.gstatic.com/firebasejs/10.12.2/';
 const F = ['./', 'index.html', 'app.js', 'plus.js', 'cloud.js', 'xl.js', 'map.js', 'seed.json', 'config.js', 'logo.png', 'icon-192.png', 'icon-512.png', 'manifest.json', ...['app', 'auth', 'firestore'].map(x => SDK + `firebase-${x}-compat.js`)];
 self.addEventListener('install', e => e.waitUntil(caches.open(V).then(c => c.addAll(F.map(u => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(k => Promise.all(k.filter(x => x.startsWith('amana-') && x !== V).map(x => caches.delete(x)))).then(() => self.clients.claim())));
